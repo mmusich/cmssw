@@ -227,6 +227,30 @@
                 }
             }
         },
+        "TBD" : {
+            "merge": {
+                "testUnits": {
+                     "singles": ["testFull", "testMomentum"],
+                     "customrighttitle": "UnitTest"
+                }
+            },
+            "single" : {
+                "testFull" : {
+                    "IOV" : ["1"],
+                    "alignments" : ["unitTest"],
+                    "trackcollection" : "ALCARECOTkAlZMuMu",
+                    "TBDconstraint" : "full",
+                    "maxevents" : 100
+                },
+                "testMomentum" : {
+                    "IOV" : ["1"],
+                    "alignments" : ["unitTest"],
+                    "trackcollection" : "ALCARECOTkAlZMuMu",
+                    "TBDconstraint" : "momentum",
+                    "maxevents" : 100
+                }
+            }
+        },
 	"DiMuonV" : {
             "merge": {
 		"testUnits": {

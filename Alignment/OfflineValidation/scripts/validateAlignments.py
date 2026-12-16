@@ -21,6 +21,7 @@ import Alignment.OfflineValidation.TkAlAllInOneTool.DiMuonV as DiMuonV
 import Alignment.OfflineValidation.TkAlAllInOneTool.MTS as MTS
 import Alignment.OfflineValidation.TkAlAllInOneTool.PixBary as PixBary
 import Alignment.OfflineValidation.TkAlAllInOneTool.GenericV as GenericV
+import Alignment.OfflineValidation.TkAlAllInOneTool.TBD as TBD
 
 ##############################################
 def parser():
@@ -277,6 +278,9 @@ def main():
 
         elif validation == "Generic":
             jobs.extend(GenericV.GenericV(config, validationDir))
+
+        elif validation == "TBD":
+            jobs.extend(TBD.TBD(config, validationDir))
 
         else:
             raise Exception("Unknown validation method: {}".format(validation)) 

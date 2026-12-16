@@ -30,6 +30,9 @@
   <test name="Genericall" command="testingScripts/test_unitGeneric.sh"> 
     <flags PRE_TEST="validateAlignments"/>
   </test>
+  <test name="TBDall" command="testingScripts/test_unitTBD.sh">
+    <flags PRE_TEST="validateAlignments"/>
+  </test>
   <test name="PVValidation" command="testingScripts/test_unitPVValidation.sh"/> 
   <bin file="testTrackAnalyzers.cc" name="testTrackAnalysis">
     <use name="FWCore/TestProcessor"/>

@@ -238,6 +238,30 @@ validations:
                 bsIncompatibleErrThresh: 1000
                 trackcollection: ALCARECOTkAlZMuMu
                 maxevents: -1
+    TBD:
+        merge:
+            testUnits:
+                customrighttitle: UnitTest
+                singles:
+                - testFull
+                - testMomentum
+        single:
+            testFull:
+                IOV:
+                - 1
+                alignments:
+                - unitTest
+                trackcollection: ALCARECOTkAlZMuMu
+                TBDconstraint: full
+                maxevents: 100
+            testMomentum:
+                IOV:
+                - 1
+                alignments:
+                - unitTest
+                trackcollection: ALCARECOTkAlZMuMu
+                TBDconstraint: momentum
+                maxevents: 100
     MTS:
         merge:
             testSingleMTS:
@@ -324,6 +348,9 @@ style:
         merge:
             CMSlabel: "Preliminary"
     Zmumu:
+        merge:
+            CMSlabel: "Internal"
+    TBD:
         merge:
             CMSlabel: "Internal"
     trends:

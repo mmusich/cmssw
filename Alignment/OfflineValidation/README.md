@@ -123,5 +123,8 @@ For details read [`README_PixBary.md`](https://github.com/cms-sw/cmssw/blob/mast
 ## Generic validation (dataset validation)
 For details read [`README_Generic.md`](https://github.com/cms-sw/cmssw/blob/master/Alignment/OfflineValidation/README_Generic.md)
 
+## Two-body decay (TBD) validation
+For details read [`README_TBD.md`](https://github.com/cms-sw/cmssw/blob/master/Alignment/OfflineValidation/README_TBD.md)
+
 ## General info about IOV/run arguments
 For details read [`README_IOV.md`](https://github.com/cms-sw/cmssw/blob/master/Alignment/OfflineValidation/README_IOV.md)

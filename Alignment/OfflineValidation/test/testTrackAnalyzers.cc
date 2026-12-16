@@ -186,3 +186,9 @@ TEST_CASE("TkAlV0sAnalyzer tests", "[TkAlV0sAnalyzer]") {
   const std::string baseConfig = generateBaseConfig("tkAlV0sAnalyzer", "tesTrackAnalyzer20.root");
   runTestForAnalyzer(baseConfig, "tkAlV0sAnalyzer");
 }
+
+//___________________________________________________________________________________________
+TEST_CASE("TwoBodyDecayAnalyzer tests", "[TwoBodyDecayAnalyzer]") {
+  const std::string baseConfig = generateBaseConfig("twoBodyDecayAnalyzer", "tesTrackAnalyzer21.root");
+  runTestForAnalyzer(baseConfig, "TwoBodyDecayAnalyzer");
+}

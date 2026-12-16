@@ -204,7 +204,8 @@ void plotHistograms(std::vector<TH1 *> histos,
   for (const auto &histo : histos) {
     MakeNicePlotStyle<TH1>(histo);
 
-    if (isNormalized) {
+    // profiles are averages: do not normalize them (nor empty histograms)
+    if (isNormalized && !histo->InheritsFrom("TProfile") && histo->Integral() > 0.) {
       Double_t scale = 1. / histo->Integral();
       histo->Scale(scale);
     }
