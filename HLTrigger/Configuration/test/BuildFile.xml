@@ -60,3 +60,7 @@
 <test name="testHLTPhase2MenuCheck" command="hltPhase2MenuCheck --strict"/>
 <!-- slower: cmsDriver (no_exec) + menu dump for the default and alpaka menus -->
 <test name="testHLTPhase2MenuTools" command="test_hltPhase2MenuTools.sh"/>
+
+<!-- unit tests of hltPhase2ConfigFromDB.py, on a synthetic menu served locally:
+     they need no network, no credentials and no real menu -->
+<test name="testHLTPhase2ConfigFromDB" command="test_hltPhase2ConfigFromDB.py"/>
