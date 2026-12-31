@@ -1,8 +1,12 @@
 import tsgauth
 import argparse
+import json
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import difflib
 import requests
 import time
@@ -43,6 +47,18 @@ DEFAULT_SOURCE = "offline-run3"
 #     --cff \
 #     --baseline baseline_cfg.py \
 #     -o HLT_MYTEST_cff.py
+#
+# (3) write the hlt config into the HLT_75e33 tree of the local area, one file per object.
+#     This is the default for gitlab: menus, use --cff or --no-split for a single file
+#
+# python3 test/hltPhase2ConfigFromDB.py \
+#     gitlab:/users/lportale/Phase2_dev/CMSSX_20_1_X-HLT-V2_fix/V3 \
+#     --baseline baseline_cfg.py
+#
+# overwrites, in HLTrigger/Configuration/python:
+#   HLT_75e33_cff.py
+#   HLT_75e33/{eventsetup,modules,paths,psets,sequences,services,tasks}/*_cfi.py
+# With -o HLT_MYTEST_cff.py, the same is done for HLT_MYTEST_cff.py and HLT_MYTEST/
 #
 # ---------------------------------------------------------------------------
 
@@ -119,7 +135,6 @@ json.dump({kind: {n: o.dumpPython() for n, o in getattr(p, getter)().items()} fo
 def _baseline_objects(baseline_file):
     # CMSSW does not allow two Processes with different era Modifiers in the same
     # interpreter, so the baseline is loaded in a separate python process
-    import json, subprocess
     res = subprocess.run([sys.executable, "-c", _BASELINE_DUMPER, baseline_file, json.dumps(BASELINE_CATEGORIES)],
                          capture_output=True, text=True)
     if res.returncode != 0:
@@ -127,9 +142,10 @@ def _baseline_objects(baseline_file):
     return json.loads(res.stdout)
 
 
-def make_fragment(cfg_text, baseline_file=None, header="", verbose=False):
-    """Turn the full python config returned by the API into a cff fragment
-    equivalent to what hltGetConfiguration --cff produces.
+def make_fragment(cfg_text, baseline_file=None, verbose=False):
+    """Reduce the full python config returned by the API to the content of a cff fragment
+    equivalent to what hltGetConfiguration --cff produces. The result still defines a
+    'process': render_fragment() turns it into the actual fragment.
 
     baseline_file: optional cmsDriver config of the job the fragment will be used in,
     generated *without* the HLT step. Every ESSource/ESProducer/service that is also in
@@ -229,8 +245,11 @@ def make_fragment(cfg_text, baseline_file=None, header="", verbose=False):
         sys.stderr.write("--cff: no --baseline given, so standard ESProducers/PSets from the cmsDriver job "
                          "(geometry, event content, ...) are still in the fragment\n")
 
-    # --- process -> fragment, as in HLTProcess.dump() ----------------------------
-    data = process.dumpPython()
+    return process.dumpPython()
+
+
+def render_fragment(data, header=""):
+    """process -> fragment, as in HLTProcess.dump()"""
     data = re.sub(r"\bprocess\.", "fragment.", data)
     data = re.sub(r"^process = cms\.Process\(", "fragment = cms.ProcessFragment(", data, flags=re.M)
     # dumpPython() does not write out ProcessAccelerators, without them @alpaka modules cannot
@@ -238,6 +257,149 @@ def make_fragment(cfg_text, baseline_file=None, header="", verbose=False):
     data = re.sub(r"^(fragment = cms\.ProcessFragment\(.*\)\n)",
                   r'\1\nfragment.load("Configuration.StandardSequences.Accelerators_cff")\n', data, count=1, flags=re.M)
     return header + data + FRAGMENT_FOOTER
+
+
+# ---------------------------------------------------------------------------
+# --split support
+#
+# edmConfigSplit writes one _cfi.py per object, in the same subdirectories as HLT_75e33.
+# What is adapted here to match the layout of HLTrigger/Configuration/python:
+#   - the top-level file is a cff (fragment, not process), with its loads grouped as in HLT_75e33_cff.py;
+#   - modules are not loaded there, since the paths, sequences and tasks import the ones they use;
+#   - no __init__.py, which are not kept in the repository (scram creates them).
+# ---------------------------------------------------------------------------
+SPLIT_PACKAGE = "HLTrigger/Configuration"
+SPLIT_DEFAULT_OUTPUT = "HLT_75e33_cff.py"
+# subdirectories used by edmConfigSplit, in the order in which HLT_75e33_cff.py loads them
+SPLIT_SUBDIRS = [
+    ("eventsetup", "Event-setup modules"),
+    ("modules", "Modules not used directly by any path, sequence or task"),
+    ("paths", "Paths"),
+    ("psets", "Global PSets"),
+    ("tasks", "Tasks"),
+    ("sequences", "Sequences"),
+    ("services", "Services"),
+]
+# defaults of every cms.Process, absent from a cms.ProcessFragment
+SPLIT_PROCESS_DEFAULTS = ["options", "maxEvents", "maxLuminosityBlocks", "MessageLogger"]
+
+SPLIT_DUMP_GETTERS = [
+    "producers_", "filters_", "analyzers_", "outputModules_", "services_", "psets_", "vpsets_", "aliases_",
+    "es_producers_", "es_sources_", "tasks_", "sequences_", "paths_", "endpaths_",
+]
+# argv: directory with <name>_cff.py, name, getters. The directory is put in front of the package path,
+# so that the files are found before they are installed
+_FRAGMENT_DUMPER = """
+import importlib, json, sys
+import HLTrigger.Configuration as package
+package.__path__ = [sys.argv[1]] + list(package.__path__)
+f = importlib.import_module("HLTrigger.Configuration." + sys.argv[2] + "_cff").fragment
+content = {g + ":" + n: o.dumpPython() for g in json.loads(sys.argv[3]) for n, o in getattr(f, g)().items()}
+# process.prefer() and a loaded ESPrefer use different names for the same object
+content.update({"es_prefers_:" + o.type_() + ":" + o.targetLabel_(): o.dumpPython() for o in f.es_prefers_().values()})
+content["schedule"] = f.schedule_().dumpPython()
+json.dump(content, sys.stdout)
+"""
+
+
+def _dump_fragment(directory, name):
+    res = subprocess.run([sys.executable, "-c", _FRAGMENT_DUMPER, directory, name, json.dumps(SPLIT_DUMP_GETTERS)],
+                         capture_output=True, text=True)
+    if res.returncode != 0:
+        sys.exit(f"--split: failed to load {name}_cff.py:\n{res.stderr}")
+    return json.loads(res.stdout)
+
+
+def split_fragment(data, name, workdir, header=""):
+    """Split the output of make_fragment() with edmConfigSplit into workdir/<name>_cff.py and
+    workdir/<name>/<subdirectory>/*_cfi.py, and check that the result is equivalent to the single-file fragment."""
+    if shutil.which("edmConfigSplit") is None:
+        sys.exit("--split needs a CMSSW environment (cmsenv) to run edmConfigSplit")
+
+    flat_cfg, main_cfg = os.path.join(workdir, "flat_cfg.py"), os.path.join(workdir, "main_cfg.py")
+    with open(flat_cfg, "w") as f:
+        f.write(data + "\n")
+        f.writelines(f"del process.{default}\n" for default in SPLIT_PROCESS_DEFAULTS
+                     if not re.search(rf"^process\.{default} = ", data, flags=re.M))
+    # the target directory is also used in the process.load() statements: it must be the name of the package,
+    # not the path of its python directory. The options go first, whatever follows the file is passed to it
+    target = f"{SPLIT_PACKAGE}/{name}"
+    res = subprocess.run(["edmConfigSplit", "-s", "-d", target, "-o", main_cfg, flat_cfg],
+                         cwd=workdir, capture_output=True, text=True)
+    if res.returncode != 0:
+        sys.exit(f"--split: edmConfigSplit failed:\n{res.stderr}")
+    shutil.move(os.path.join(workdir, target), os.path.join(workdir, name))
+
+    with open(main_cfg) as f:
+        main = f.read()
+    # edmConfigSplit skips the EventSetup modules and services in a Task ("unsupported element"): the files that use
+    # them need the corresponding import
+    task_imports = {filename[:-len("_cfi.py")]: f"from ..{subdir}.{filename[:-len('.py')]} import *"
+                    for subdir in ("eventsetup", "services")
+                    for filename in os.listdir(os.path.join(workdir, name, subdir)) if filename != "__init__.py"}
+
+    used_modules = set()
+    for subdir, _ in SPLIT_SUBDIRS:
+        directory = os.path.join(workdir, name, subdir)
+        for filename in os.listdir(directory):
+            path = os.path.join(directory, filename)
+            if filename == "__init__.py":
+                os.remove(path)
+                continue
+            with open(path) as f:
+                text = f.read()
+            used_modules.update(re.findall(r"^from \.\.modules\.(\w+) import", text, flags=re.M))
+            needed = []
+            if subdir in ("paths", "tasks", "sequences"):
+                words = set(re.findall(r"\w+", text))
+                needed = [line for label, line in task_imports.items() if label in words]
+            if needed:
+                cms_import = "import FWCore.ParameterSet.Config as cms\n"
+                with open(path, "w") as f:
+                    f.write(text.replace(cms_import, cms_import + "\n" + "\n".join(needed) + "\n", 1))
+        if not os.listdir(directory):
+            os.rmdir(directory)
+    os.remove(os.path.join(workdir, name, "__init__.py"))
+
+    # group the load statements by subdirectory
+    loads = {subdir: [] for subdir, _ in SPLIT_SUBDIRS}
+    for subdir, cfi in re.findall(rf'^process\.load\("{target}/(\w+)/(\w+)"\)$', main, flags=re.M):
+        if subdir != "modules" or cfi not in used_modules:
+            loads[subdir].append(f'process.load("{target}/{subdir}/{cfi}")\n')
+    preamble, schedule = main.split("process.load(", 1)[0], main[main.index("\nprocess.schedule = "):]
+    # one path per line
+    schedule = re.sub(r"\[ (.*?) \]", lambda m: "[\n    " + m.group(1).replace(", ", ",\n    ") + ",\n]",
+                      schedule, count=1)
+    main = preamble + "\n".join(f"### {title}\n" + "".join(loads[subdir])
+                                for subdir, title in SPLIT_SUBDIRS if loads[subdir]) + schedule
+    with open(os.path.join(workdir, f"{name}_cff.py"), "w") as f:
+        f.write(render_fragment(main, header))
+
+    # --- check against the single-file fragment --------------------------------
+    reference_dir = os.path.join(workdir, "reference")
+    os.mkdir(reference_dir)
+    with open(os.path.join(reference_dir, f"{name}_cff.py"), "w") as f:
+        f.write(render_fragment(data))
+    expected, obtained = _dump_fragment(reference_dir, name), _dump_fragment(workdir, name)
+    differing = sorted(k for k in expected.keys() | obtained.keys() if expected.get(k) != obtained.get(k))
+    if differing:
+        sys.exit(f"--split: {len(differing)} objects differ from the single-file fragment, nothing written: "
+                 f"{', '.join(differing)}")
+
+
+def install_split(workdir, name, output):
+    """Copy the files made by split_fragment() to output (<name>_cff.py) and to the directory <name> next to it,
+    overwriting the existing ones. Files of objects that are not in the menu are left alone, since other
+    configurations may use them (e.g. HLT_NGTScouting_cff.py for HLT_75e33), and returned."""
+    tree = os.path.join(os.path.dirname(output), name)
+    def cfis(top):
+        return {os.path.join(subdir, f) for subdir, _ in SPLIT_SUBDIRS if os.path.isdir(os.path.join(top, subdir))
+                for f in os.listdir(os.path.join(top, subdir)) if f.endswith("_cfi.py")}
+    not_in_menu = sorted(cfis(tree) - cfis(os.path.join(workdir, name)))
+    shutil.copytree(os.path.join(workdir, name), tree, dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copyfile(os.path.join(workdir, f"{name}_cff.py"), output)
+    return not_in_menu
 
 def get_url(url,auth : tsgauth.oidcauth.AuthBase):
     request_chain = []
@@ -422,15 +584,30 @@ if __name__ == "__main__":
     parser.add_argument("--cff", "--fragment", dest="fragment", action="store_true",
                         help="Generate a configuration fragment (fragment = cms.ProcessFragment) for inclusion by "
                              "e.g. cmsDriver.py -s HLT:<name>, with no input or output sections. Needs cmsenv.")
+    parser.add_argument("--split", action=argparse.BooleanOptionalAction, default=None,
+                        help="Like --cff, but use edmConfigSplit to write one _cfi.py per object, with the structure of "
+                             f"HLT_75e33. Overwrites {SPLIT_DEFAULT_OUTPUT} and HLT_75e33/, unless another "
+                             "HLT_<name>_cff.py is given with --output. Default for gitlab: menus, unless --cff is given")
     parser.add_argument("--baseline", default=None, metavar="CFG",
-                        help="With --cff: a cmsDriver config of the job the fragment will be used in, generated "
+                        help="With --cff or --split: a cmsDriver config of the job the fragment will be used in, generated "
                              "without the HLT step (--no_exec) but with the same era/geometry/conditions and the same "
                              "non-HLT --customise (e.g. aging). Objects it already provides are removed from the fragment.")
-    parser.add_argument("--verbose", "-v", action="store_true", help="With --cff: list everything that is removed")
+    parser.add_argument("--verbose", "-v", action="store_true", help="With --cff or --split: list everything that is removed")
 
     args = parser.parse_args()
+    if args.split is None:
+        args.split = not args.fragment and (args.menupath or "").startswith("gitlab:")
+    if args.split:
+        args.fragment = True
+        args.output = args.output or SPLIT_DEFAULT_OUTPUT
+        if not re.fullmatch(r"HLT_\w+_cff\.py", os.path.basename(args.output)):
+            parser.error("the output of --split must be named HLT_<name>_cff.py (use --cff or --no-split for a single file)")
+        # fail before downloading anything if the package is not checked out
+        directory = os.path.dirname(args.output) or os.path.join(os.environ.get("CMSSW_BASE", ""), "src", SPLIT_PACKAGE, "python")
+        if not os.path.isdir(directory):
+            parser.error(f"{directory} not found: run cmsenv and git cms-addpkg {SPLIT_PACKAGE}, or give --output <directory>/HLT_<name>_cff.py")
     if args.baseline and not args.fragment:
-        parser.error("--baseline only makes sense with --cff")
+        parser.error("--baseline only makes sense with --cff or --split")
     if args.baseline and not os.path.isfile(args.baseline):
         parser.error(f"baseline config '{args.baseline}' not found (relative paths are resolved from {os.getcwd()})")
     if args.from_file:
@@ -460,7 +637,8 @@ if __name__ == "__main__":
         header = f"# {' '.join([os.path.basename(sys.argv[0])] + sys.argv[1:])}\n"
         if menupath and menupath != args.menupath:
             header += f"# menu: {menupath}\n"     # record the version actually used
-        config = make_fragment(config, baseline_file=args.baseline, header=header + "\n", verbose=args.verbose)
+        header += "\n"
+        config = make_fragment(config, baseline_file=args.baseline, verbose=args.verbose)
 
     output = args.output
     if not output:
@@ -470,6 +648,19 @@ if __name__ == "__main__":
     if not os.path.dirname(output) and os.environ.get("CMSSW_BASE"):
         output = os.path.join(os.environ["CMSSW_BASE"], "src", "HLTrigger", "Configuration", "python", output)
 
+    if args.split:
+        name = os.path.basename(output)[:-len("_cff.py")]
+        with tempfile.TemporaryDirectory() as workdir:
+            split_fragment(config, name, workdir, header=header)
+            not_in_menu = install_split(workdir, name, output)
+        sys.stderr.write(f"written {output} and {output[:-len('_cff.py')]}/\n")
+        if not_in_menu:
+            sys.stderr.write(f"{len(not_in_menu)} files already there are not in the menu and were left as they are"
+                             + (f": {', '.join(not_in_menu)}" if args.verbose else " (--verbose to list them)") + "\n")
+        sys.exit(0)
+
+    if args.fragment:
+        config = render_fragment(config, header)
     with open(output, "w") as f:
         f.write(config)
     sys.stderr.write(f"written {output}\n")
